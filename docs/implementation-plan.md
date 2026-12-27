@@ -25,3 +25,7 @@ Build both apps and test protocol parsing, wrong credentials, certificate pinnin
 ## 6. Optional cloud phase
 
 After the LAN version works, design a transport adapter for a Cloudflare relay. Preserve end-to-end encryption through the relay, which is untrusted. Use SQLite-backed Durable Objects on the free tier, with no notification history. Obtain permission before deploying. No cloud resources are in scope for the prototype.
+
+## Background connection update
+
+Run the paired link in a connected-device foreground service started from visible UI. Provide a low-priority notification and a pause control. Verify app switching and screen-off behavior on the physical device after approval.

@@ -32,6 +32,7 @@ class MainActivity : ComponentActivity() {
     private var message by mutableStateOf("")
     private var listenerEnabled by mutableStateOf(false)
     private var pairingSaved by mutableStateOf(false)
+    private var linkEnabled by mutableStateOf(true)
     private val scan = registerForActivityResult(ScanContract()) { result ->
         val contents = result.contents ?: return@registerForActivityResult
         val valid = runCatching {
@@ -44,7 +45,9 @@ class MainActivity : ComponentActivity() {
             require(json.getString("token").matches(Regex("[0-9a-f]{64}")))
             store.save(json.toString())
             pairingSaved = true
-            transport.start()
+            store.setLinkEnabled(true)
+            linkEnabled = true
+            if (!BackgroundLink.start(this, reconnect = true)) message = "Open Pinglet to resume the background link."
         }.isSuccess
         message = if (valid) "Pairing saved. Check connection status." else "Invalid Pinglet QR code."
     }
@@ -56,9 +59,11 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         store = PairStore(this)
         pairingSaved = store.load() != null
+        linkEnabled = store.linkEnabled()
         transport = LocalTransport.get(this)
         setContent {
             val status by transport.status.collectAsState()
+            val issue by transport.lastIssue.collectAsState()
             val captured by transport.captured.collectAsState()
             val queued by transport.queued.collectAsState()
             var chooseApps by remember { mutableStateOf(false) }
@@ -92,6 +97,8 @@ class MainActivity : ComponentActivity() {
                                     Text(if (!pairingSaved) "Scan a Windows pairing code to get started."
                                         else if (connected) "Your encrypted local link is active."
                                         else "Connection status: $status", color = Color(0xFF334155))
+                                    if (!connected && issue.isNotEmpty()) Text(issue, color = Color(0xFF475569),
+                                        style = MaterialTheme.typography.bodySmall)
                                 }
                             }
                         }
@@ -103,10 +110,27 @@ class MainActivity : ComponentActivity() {
                                         scan.launch(ScanOptions().setDesiredBarcodeFormats(ScanOptions.QR_CODE).setPrompt("Scan the Windows Pinglet QR code").setBeepEnabled(false))
                                     }) { Text(if (pairingSaved) "Pair again" else "Pair with Windows") }
                                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        OutlinedButton(onClick = { transport.test(); message = "Synthetic test requested." }) { Text("Send test") }
+                                        OutlinedButton(onClick = {
+                                            if (linkEnabled) { transport.test(); message = "Synthetic test requested." }
+                                            else message = "Resume the background link first."
+                                        }) { Text("Send test") }
                                         if (pairingSaved) OutlinedButton(onClick = {
-                                            store.clear(); transport.stop(); pairingSaved = false; message = "Pairing removed."
+                                            store.clear(); BackgroundLink.stop(this@MainActivity); transport.stop()
+                                            pairingSaved = false; message = "Pairing removed."
                                         }) { Text("Forget") }
+                                    }
+                                    if (pairingSaved) {
+                                        OutlinedButton(modifier = Modifier.fillMaxWidth(), onClick = {
+                                            linkEnabled = !linkEnabled
+                                            store.setLinkEnabled(linkEnabled)
+                                            if (linkEnabled) {
+                                                if (!BackgroundLink.start(this@MainActivity)) message = "Unable to start background link."
+                                            } else {
+                                                BackgroundLink.stop(this@MainActivity); transport.stop()
+                                            }
+                                        }) { Text(if (linkEnabled) "Pause background link" else "Resume background link") }
+                                        Text("A quiet Android notification keeps the background link active.",
+                                            style = MaterialTheme.typography.bodySmall)
                                     }
                                     if (message.isNotEmpty()) Text(message, style = MaterialTheme.typography.bodySmall)
                                 }
@@ -153,5 +177,7 @@ class MainActivity : ComponentActivity() {
         super.onResume()
         listenerEnabled = Settings.Secure.getString(contentResolver, "enabled_notification_listeners")
             ?.split(':')?.any { it.startsWith("$packageName/") } == true
+        if (pairingSaved && linkEnabled && !BackgroundLink.start(this))
+            message = "Unable to start background link. Try Resume background link."
     }
 }

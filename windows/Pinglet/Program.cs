@@ -88,6 +88,7 @@ public sealed class PairWindow : Window
     private readonly TextBlock status = new() { TextWrapping = TextWrapping.Wrap };
     private readonly TextBlock connection = new() { FontSize = 16, FontWeight = FontWeights.SemiBold };
     private readonly TextBlock delivery = new() { Text = "No toast submitted yet.", TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 12) };
+    private readonly TextBlock disconnect = new() { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 12) };
     private readonly Border connectionCard = new() { CornerRadius = new CornerRadius(12), Padding = new Thickness(14), Margin = new Thickness(0, 12, 0, 18) };
     public PairWindow(Identity identity, LocalServer server, IEventReceiver receiver)
     {
@@ -101,6 +102,7 @@ public sealed class PairWindow : Window
         connectionCard.Child = connection;
         panel.Children.Add(connectionCard);
         panel.Children.Add(delivery);
+        panel.Children.Add(disconnect);
         if (receiver is ToastReceiver toastReceiver)
             toastReceiver.DeliveryStatusChanged += text => delivery.Text = text;
         UpdateConnection();
@@ -150,6 +152,7 @@ public sealed class PairWindow : Window
     private void UpdateConnection()
     {
         int count = server.ActiveConnections;
+        disconnect.Text = "Last disconnect: " + server.LastDisconnect;
         connection.Text = count == 0 ? "●  Disconnected" : $"●  Connected · {count} phone{(count == 1 ? "" : "s")}";
         connectionCard.Background = Brush(count == 0 ? "#E2E8F0" : "#CCF3E4");
         connection.Foreground = Brush(count == 0 ? "#475569" : "#116346");

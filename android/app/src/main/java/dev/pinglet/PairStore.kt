@@ -37,6 +37,9 @@ class PairStore(context: Context) {
         JSONObject(String(cipher.doFinal(data.copyOfRange(12, data.size)), Charsets.UTF_8))
     }.getOrNull()
     fun clear() { prefs.edit().remove("pair").apply() }
+    fun hasPair(): Boolean = prefs.contains("pair")
+    fun linkEnabled(): Boolean = prefs.getBoolean("link_enabled", true)
+    fun setLinkEnabled(enabled: Boolean) { prefs.edit().putBoolean("link_enabled", enabled).apply() }
     fun blocked(): Set<String> = prefs.getStringSet("blocked", emptySet())?.toSet() ?: emptySet()
     fun setBlocked(packages: Set<String>) { prefs.edit().putStringSet("blocked", packages.toSet()).apply() }
 }

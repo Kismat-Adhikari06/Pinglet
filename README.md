@@ -37,3 +37,5 @@ The self-contained Windows build is produced with `dotnet publish windows/Pingle
 The initial version drops events while disconnected and has no server history. Notification content stays in memory and is sent over pinned TLS only after pairing. The Windows toast system may retain displayed notifications in its notification center. Android background restrictions and OEM power management may interrupt connectivity. Physical device testing requires user approval before APK installation or settings changes.
 
 See [the protocol](protocol/README.md), [the plan](docs/implementation-plan.md) and [project requirements](AGENTS.md).
+
+The paired Android connection runs in a foreground service with a low-priority notification. Use **Pause background link** in Pinglet to stop it. Android power management can still suspend networking during deep sleep.

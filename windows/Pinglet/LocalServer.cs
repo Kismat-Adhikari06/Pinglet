@@ -12,7 +12,7 @@ using Microsoft.Extensions.Logging;
 
 namespace Pinglet;
 
-public sealed record PingletEvent(int V, string Kind, string App, string Title, string Body);
+public sealed record PingletEvent(int V, string Kind, string App, string Title, string Body, string? Id = null);
 
 public interface IEventReceiver
 {
@@ -27,7 +27,11 @@ public sealed class LocalServer : IAsyncDisposable
     private WebApplication? app;
     private CancellationTokenSource sessions = new();
     private int connections;
+    private readonly object deliveredLock = new();
+    private readonly System.Collections.Generic.HashSet<string> delivered = new();
+    private readonly System.Collections.Generic.Queue<string> deliveryOrder = new();
     public int ActiveConnections => Volatile.Read(ref connections);
+    public string LastDisconnect { get; private set; } = "No disconnect recorded.";
     public event Action? ConnectionsChanged;
     public LocalServer(Identity identity, IEventReceiver receiver) { this.identity = identity; this.receiver = receiver; }
     public async Task StartAsync(IPAddress? address = null, int port = 47831)
@@ -37,7 +41,10 @@ public sealed class LocalServer : IAsyncDisposable
         builder.WebHost.ConfigureKestrel(options => options.Listen(address ?? IPAddress.Any, port,
             listen => listen.UseHttps(identity.Certificate)));
         app = builder.Build();
-        app.UseWebSockets(new WebSocketOptions { KeepAliveInterval = Timeout.InfiniteTimeSpan });
+        app.UseWebSockets(new WebSocketOptions {
+            KeepAliveInterval = TimeSpan.FromSeconds(90),
+            KeepAliveTimeout = TimeSpan.FromSeconds(20)
+        });
         app.Map("/ws", Handle);
         await app.StartAsync();
     }
@@ -48,10 +55,12 @@ public sealed class LocalServer : IAsyncDisposable
         if (!context.WebSockets.IsWebSocketRequest || !identity.Authenticate(context.Request.Headers.Authorization.ToString()))
         { context.Response.StatusCode = 401; return; }
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(context.RequestAborted, sessions.Token);
+        context.Response.Headers["X-Pinglet-Ack"] = "1";
         using var ws = await context.WebSockets.AcceptWebSocketAsync();
         Interlocked.Increment(ref connections);
         ConnectionsChanged?.Invoke();
         var buffer = new byte[16384];
+        string endReason = "Connection ended";
         try
         {
             while (ws.State == WebSocketState.Open && !linked.IsCancellationRequested)
@@ -62,7 +71,7 @@ public sealed class LocalServer : IAsyncDisposable
                 {
                     if (count == buffer.Length) { ws.Abort(); return; }
                     part = await ws.ReceiveAsync(new ArraySegment<byte>(buffer, count, buffer.Length - count), linked.Token);
-                    if (part.MessageType == WebSocketMessageType.Close) return;
+                    if (part.MessageType == WebSocketMessageType.Close) { endReason = "Peer closed"; return; }
                     if (part.MessageType != WebSocketMessageType.Text) { ws.Abort(); return; }
                     count += part.Count;
                 } while (!part.EndOfMessage);
@@ -72,16 +81,42 @@ public sealed class LocalServer : IAsyncDisposable
                         new JsonSerializerOptions { PropertyNameCaseInsensitive = true });
                     if (item is { V: 1 } && (item.Kind == "notification" || item.Kind == "call")
                         && item.App is { Length: <= 120 } && item.Title is { Length: <= 240 }
-                        && item.Body is { Length: <= 2000 }) receiver.Receive(item);
+                        && item.Body is { Length: <= 2000 })
+                    {
+                        bool forward = true;
+                        if (item.Id is { Length: 36 } && Guid.TryParseExact(item.Id, "D", out _))
+                        {
+                            lock (deliveredLock)
+                            {
+                                forward = delivered.Add(item.Id);
+                                if (forward)
+                                {
+                                    deliveryOrder.Enqueue(item.Id);
+                                    if (deliveryOrder.Count > 512) delivered.Remove(deliveryOrder.Dequeue());
+                                }
+                            }
+                            if (forward) receiver.Receive(item);
+                            var ack = JsonSerializer.SerializeToUtf8Bytes(new { ack = item.Id });
+                            await ws.SendAsync(ack.AsMemory(), WebSocketMessageType.Text, true, linked.Token);
+                        }
+                        else receiver.Receive(item);
+                    }
                 }
                 catch (JsonException) { ws.Abort(); return; }
             }
         }
-        catch (OperationCanceledException) { }
-        catch (WebSocketException) { }
+        catch (OperationCanceledException) { endReason = "Request cancelled"; }
+        catch (WebSocketException e)
+        {
+            endReason = "WebSocket " + e.WebSocketErrorCode;
+            if (e.InnerException is System.Net.Sockets.SocketException socketError)
+                endReason += " / " + socketError.SocketErrorCode;
+            else if (e.InnerException is not null) endReason += " / " + e.InnerException.GetType().Name;
+        }
         finally
         {
             Array.Clear(buffer);
+            LastDisconnect = $"{DateTime.Now:T} · {endReason}";
             Interlocked.Decrement(ref connections);
             ConnectionsChanged?.Invoke();
         }

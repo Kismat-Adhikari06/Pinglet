@@ -11,7 +11,8 @@ namespace Pinglet;
 internal sealed class TestReceiver : IEventReceiver
 {
     internal readonly TaskCompletionSource<PingletEvent> Received = new(TaskCreationOptions.RunContinuationsAsynchronously);
-    public void Receive(PingletEvent item) => Received.TrySetResult(item);
+    internal int Count;
+    public void Receive(PingletEvent item) { System.Threading.Interlocked.Increment(ref Count); Received.TrySetResult(item); }
 }
 internal static class SelfTest
 {
@@ -38,10 +39,20 @@ internal static class SelfTest
             using (var good = Create(identity, identity.Token))
             {
                 await good.ConnectAsync(new Uri(url), default);
-                var bytes = Encoding.UTF8.GetBytes("""{"v":1,"kind":"notification","app":"Test","title":"Synthetic","body":"Hello"}""");
+                var id = Guid.NewGuid().ToString();
+                var bytes = System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(new {
+                    v = 1, id, kind = "notification", app = "Test", title = "Synthetic", body = "Hello"
+                });
                 await good.SendAsync(bytes.AsMemory(), WebSocketMessageType.Text, true, default);
                 var result = await receiver.Received.Task.WaitAsync(TimeSpan.FromSeconds(10));
                 if (result.Title != "Synthetic") throw new Exception("Unexpected event");
+                var reply = new byte[128];
+                using var timeout = new System.Threading.CancellationTokenSource(TimeSpan.FromSeconds(10));
+                var ack = await good.ReceiveAsync(reply.AsMemory(), timeout.Token);
+                if (!Encoding.UTF8.GetString(reply, 0, ack.Count).Contains(id)) throw new Exception("Missing acknowledgment");
+                await good.SendAsync(bytes.AsMemory(), WebSocketMessageType.Text, true, timeout.Token);
+                await good.ReceiveAsync(reply.AsMemory(), timeout.Token);
+                if (receiver.Count != 1) throw new Exception("Duplicate event delivered");
                 good.Abort();
             }
             Console.WriteLine("TLS pinning, authentication and synthetic delivery passed.");

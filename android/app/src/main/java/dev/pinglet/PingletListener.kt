@@ -20,9 +20,17 @@ class PingletListener : NotificationListenerService() {
         events = transport
     }
     override fun onListenerConnected() {
+        transport.traceListener("listener connected")
         current = this
-        transport.start()
         registerCalls()
+        if (!linkEnabled()) return
+        // The system can rebind the listener after the foreground service was stopped.
+        // Restore the transport and catch recent notifications posted during that gap.
+        transport.start()
+        val recent = runCatching { activeNotifications }.getOrNull() ?: return
+        val now = System.currentTimeMillis()
+        recent.filter { it.postTime in (now - 120_000)..now }
+            .sortedBy { it.postTime }.forEach { handleNotification(it) }
     }
     companion object {
         @Volatile private var current: PingletListener? = null
@@ -42,8 +50,19 @@ class PingletListener : NotificationListenerService() {
         } catch (_: SecurityException) { }
     }
     override fun onNotificationPosted(sbn: StatusBarNotification) {
-        if (sbn.packageName == packageName || sbn.packageName in PairStore(this).blocked()) return
-        transport.recordCapture()
+        transport.traceListener("listener callback")
+        handleNotification(sbn)
+    }
+    private fun linkEnabled(): Boolean {
+        val store = PairStore(this)
+        return store.linkEnabled() && store.hasPair()
+    }
+    private fun handleNotification(sbn: StatusBarNotification) {
+        if (!linkEnabled()) return
+        if (sbn.packageName == packageName || sbn.packageName in PairStore(this).blocked()) {
+            transport.traceListener("listener skipped by app filter")
+            return
+        }
         val notification = sbn.notification
         val extras = notification.extras
         val title = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString()
@@ -55,20 +74,23 @@ class PingletListener : NotificationListenerService() {
         val body = message ?: extras.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString()
             ?: extras.getCharSequence(Notification.EXTRA_TEXT)?.toString()
             ?: extras.getCharSequenceArray(Notification.EXTRA_TEXT_LINES)?.joinToString("\n") ?: ""
+        transport.recordCapture()
         val hash = 31 * title.hashCode() + body.hashCode()
         if (seen[sbn.key] == hash) return
         seen[sbn.key] = hash
         if (seen.size > 256) seen.remove(seen.keys.first())
+        // A notification can arrive after Android recreated this listener process.
+        // Queue start before send on the transport's serial worker.
+        transport.start()
         val label = runCatching { packageManager.getApplicationLabel(packageManager.getApplicationInfo(sbn.packageName, 0)).toString() }
             .getOrDefault(sbn.packageName)
         events.send("notification", label, title.ifBlank { label }, body)
     }
-    private fun cleanup() {
+    private fun cleanup(clearSeen: Boolean = true) {
         callback?.let { getSystemService(TelephonyManager::class.java).unregisterTelephonyCallback(it) }
         callback = null
-        transport.stop()
-        seen.clear()
+        if (clearSeen) seen.clear()
     }
-    override fun onListenerDisconnected() { current = null; cleanup() }
+    override fun onListenerDisconnected() { transport.traceListener("listener disconnected"); current = null; cleanup(false) }
     override fun onDestroy() { if (current === this) current = null; cleanup(); super.onDestroy() }
 }

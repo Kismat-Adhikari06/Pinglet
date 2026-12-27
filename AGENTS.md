@@ -20,3 +20,7 @@
 - Ask before installing an APK on the phone, modifying system settings or deploying cloud resources. ADB connectivity alone does not authorize installation.
 - Never activate paid Cloudflare services or add payment methods.
 - Keep secrets, private keys, local SDK paths and notification captures out of Git. Test builds and document actual verification and limitations.
+
+## Background connection
+
+- Run the user-enabled paired link in a connected-device foreground service with a low-priority notification. Start it from visible UI and provide a pause control.
