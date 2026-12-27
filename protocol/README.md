@@ -12,6 +12,10 @@ Each WebSocket text message is a UTF-8 JSON object with these fields.
 {"v":1,"kind":"notification","app":"Pinglet","title":"Synthetic test","body":"Hello from Android."}
 ```
 
-Kinds are `notification` and `call`. App, title and body are limited to 120, 240 and 2000 characters respectively. The server caps messages at 16 KiB. No event history or delivery queue is stored. Messages can be lost during disconnection. Reconnection establishes a new authenticated TLS session.
+Kinds are `notification` and `call`. App, title and body are limited to 120, 240 and 2000 characters respectively. The server caps messages at 48 KiB. Reconnection establishes a new authenticated TLS session.
+
+An optional `icon` field contains a base64-encoded PNG of the originating app's launcher icon. Android sends it only when the server advertises `X-Pinglet-Icons: 1`. Images are limited to 12 KiB before encoding and 64 pixels per side. Windows validates and re-encodes the image for the toast logo. Its bounded cache contains app icons only.
+
+Events may include a UUID `id`. Servers advertising `X-Pinglet-Ack: 1` acknowledge accepted events by ID. Android keeps up to 16 pending events in memory for at most 90 seconds and retries unacknowledged events after reconnecting. Windows deduplicates recent IDs in memory. There is no persistent notification history.
 
 The QR secret is long-lived until rotated. Any holder can connect. This prototype has one shared pairing credential, so revocation affects all paired phones.

@@ -40,12 +40,22 @@ internal static class SelfTest
             {
                 await good.ConnectAsync(new Uri(url), default);
                 var id = Guid.NewGuid().ToString();
+                var encoder = new System.Windows.Media.Imaging.PngBitmapEncoder();
+                var bitmap = System.Windows.Media.Imaging.BitmapSource.Create(1, 1, 96, 96,
+                    System.Windows.Media.PixelFormats.Bgra32, null, new byte[] { 0, 128, 255, 255 }, 4);
+                encoder.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(bitmap));
+                using var png = new MemoryStream();
+                encoder.Save(png);
+                var icon = Convert.ToBase64String(png.ToArray());
                 var bytes = System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(new {
-                    v = 1, id, kind = "notification", app = "Test", title = "Synthetic", body = "Hello"
+                    v = 1, id, kind = "notification", app = "Test", title = "Synthetic", body = "Hello", icon
                 });
                 await good.SendAsync(bytes.AsMemory(), WebSocketMessageType.Text, true, default);
                 var result = await receiver.Received.Task.WaitAsync(TimeSpan.FromSeconds(10));
                 if (result.Title != "Synthetic") throw new Exception("Unexpected event");
+                if (result.Icon != icon || ToastIcons.Resolve(result.Icon, Path.Combine(dir, "icons")) is null ||
+                    ToastIcons.Resolve("not an image", Path.Combine(dir, "icons")) is not null)
+                    throw new Exception("Icon validation failed");
                 var reply = new byte[128];
                 using var timeout = new System.Threading.CancellationTokenSource(TimeSpan.FromSeconds(10));
                 var ack = await good.ReceiveAsync(reply.AsMemory(), timeout.Token);

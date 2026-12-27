@@ -22,7 +22,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
 
 interface EventTransport {
-    fun send(kind: String, appName: String, title: String, body: String)
+    fun send(kind: String, appName: String, title: String, body: String, packageName: String? = null)
 }
 
 /** Event transport. TLS terminates only at the QR-pinned Windows peer. */
@@ -47,6 +47,7 @@ class LocalTransport(context: Context) : EventTransport {
     }
     private val app = context.applicationContext
     private val store = PairStore(app)
+    private val icons = AppIcons(app)
     private val worker = Executors.newSingleThreadScheduledExecutor()
     private val connectivity = app.getSystemService(ConnectivityManager::class.java)
     private var socket: WebSocket? = null
@@ -56,6 +57,7 @@ class LocalTransport(context: Context) : EventTransport {
     private data class Pending(val json: String, val created: Long, var sentOn: Int = -1)
     private val pending = LinkedHashMap<String, Pending>()
     private var acknowledgments = false
+    private var supportsIcons = false
     private var active = false
     private var connected = false
     private var connecting = false
@@ -151,6 +153,7 @@ class LocalTransport(context: Context) : EventTransport {
         connected = false
         connecting = false
         acknowledgments = false
+        supportsIcons = false
         status.value = "Disconnected"
         socket?.cancel(); socket = null
         client?.dispatcher?.executorService?.shutdown()
@@ -202,6 +205,7 @@ class LocalTransport(context: Context) : EventTransport {
                         openedAt = android.os.SystemClock.elapsedRealtime()
                         status.value = "Connected"; lastIssue.value = ""
                         acknowledgments = response.header("X-Pinglet-Ack") == "1"
+                        supportsIcons = response.header("X-Pinglet-Icons") == "1"
                         discovery.stop()
                         if (endpoint != pair.optString("url")) {
                             pair.put("url", endpoint)
@@ -260,12 +264,13 @@ class LocalTransport(context: Context) : EventTransport {
         attempt = (attempt + 1).coerceAtMost(6)
         retry = worker.schedule({ if (active) connect() }, seconds * 1000 + Random.nextLong(0, 1000), TimeUnit.MILLISECONDS)
     }
-    override fun send(kind: String, appName: String, title: String, body: String) {
+    override fun send(kind: String, appName: String, title: String, body: String, packageName: String?) {
         worker.execute {
             if (!active || store.load() == null) return@execute
             val id = UUID.randomUUID().toString()
             val data = JSONObject().put("v", 1).put("id", id).put("kind", kind)
                 .put("app", appName.take(120)).put("title", title.take(240)).put("body", body.take(2000))
+            packageName?.let { icons.get(it) }?.let { data.put("icon", it) }
             if (pending.size >= 16) pending.remove(pending.keys.first())
             pending[id] = Pending(data.toString(), android.os.SystemClock.elapsedRealtime())
             trace("event queued")
@@ -286,7 +291,8 @@ class LocalTransport(context: Context) : EventTransport {
             val item = iterator.next().value
             if (now - item.created > 90_000) { iterator.remove(); continue }
             if (item.sentOn == generation) continue
-            if (socket?.send(item.json) != true) { failed(); return }
+            val payload = if (supportsIcons) item.json else JSONObject(item.json).apply { remove("icon") }.toString()
+            if (socket?.send(payload) != true) { failed(); return }
             if (item.sentOn == -1) queued.update { it + 1 }
             item.sentOn = generation
             if (!acknowledgments) iterator.remove()

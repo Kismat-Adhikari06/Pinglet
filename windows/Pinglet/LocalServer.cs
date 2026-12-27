@@ -12,7 +12,7 @@ using Microsoft.Extensions.Logging;
 
 namespace Pinglet;
 
-public sealed record PingletEvent(int V, string Kind, string App, string Title, string Body, string? Id = null);
+public sealed record PingletEvent(int V, string Kind, string App, string Title, string Body, string? Id = null, string? Icon = null);
 
 public interface IEventReceiver
 {
@@ -56,10 +56,11 @@ public sealed class LocalServer : IAsyncDisposable
         { context.Response.StatusCode = 401; return; }
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(context.RequestAborted, sessions.Token);
         context.Response.Headers["X-Pinglet-Ack"] = "1";
+        context.Response.Headers["X-Pinglet-Icons"] = "1";
         using var ws = await context.WebSockets.AcceptWebSocketAsync();
         Interlocked.Increment(ref connections);
         ConnectionsChanged?.Invoke();
-        var buffer = new byte[16384];
+        var buffer = new byte[49152];
         string endReason = "Connection ended";
         try
         {
@@ -83,6 +84,7 @@ public sealed class LocalServer : IAsyncDisposable
                         && item.App is { Length: <= 120 } && item.Title is { Length: <= 240 }
                         && item.Body is { Length: <= 2000 })
                     {
+                        if (item.Icon is { Length: > 16384 }) item = item with { Icon = null };
                         bool forward = true;
                         if (item.Id is { Length: 36 } && Guid.TryParseExact(item.Id, "D", out _))
                         {

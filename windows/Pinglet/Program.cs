@@ -24,7 +24,10 @@ public sealed class ToastReceiver : IEventReceiver
         {
             try
             {
-                new ToastContentBuilder().AddText(item.App).AddText(item.Title).AddText(item.Body).Show();
+                var toast = new ToastContentBuilder().AddText(item.App).AddText(item.Title).AddText(item.Body);
+                var icon = ToastIcons.Resolve(item.Icon);
+                if (icon is not null) toast.AddAppLogoOverride(icon, ToastGenericAppLogoCrop.Circle);
+                toast.Show();
                 DeliveryStatusChanged?.Invoke($"Toast submitted at {DateTime.Now:t}");
             }
             catch (Exception e)

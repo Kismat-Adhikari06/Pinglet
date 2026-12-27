@@ -91,7 +91,7 @@ class PingletListener : NotificationListenerService() {
         transport.start()
         val label = runCatching { packageManager.getApplicationLabel(packageManager.getApplicationInfo(sbn.packageName, 0)).toString() }
             .getOrDefault(sbn.packageName)
-        events.send("notification", label, title.ifBlank { label }, body)
+        events.send("notification", label, title.ifBlank { label }, body, sbn.packageName)
     }
     private fun cleanup(clearSeen: Boolean = true) {
         callback?.let { getSystemService(TelephonyManager::class.java).unregisterTelephonyCallback(it) }
