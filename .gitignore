@@ -1,0 +1,32 @@
+# Local configuration and secrets
+local.properties
+.env
+.env.*
+!.env.example
+.dev.vars
+.dev.vars.*
+*.jks
+*.keystore
+*.p12
+*.pfx
+*.pem
+*.key
+*.user
+
+# Android and Gradle
+.gradle/
+**/build/
+*.apk
+*.aab
+
+# .NET
+**/bin/
+**/obj/
+windows/publish/
+.vs/
+
+# Node and Cloudflare
+node_modules/
+.wrangler/
+dist/
+coverage/
