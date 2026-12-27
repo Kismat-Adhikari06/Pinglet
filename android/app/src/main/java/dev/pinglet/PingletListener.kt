@@ -74,6 +74,13 @@ class PingletListener : NotificationListenerService() {
         val body = message ?: extras.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString()
             ?: extras.getCharSequence(Notification.EXTRA_TEXT)?.toString()
             ?: extras.getCharSequenceArray(Notification.EXTRA_TEXT_LINES)?.joinToString("\n") ?: ""
+        if (NotificationPolicy.isProgress(notification.category,
+                extras.getInt(Notification.EXTRA_PROGRESS_MAX, 0),
+                extras.getInt(Notification.EXTRA_PROGRESS, 0),
+                extras.getBoolean(Notification.EXTRA_PROGRESS_INDETERMINATE, false), title, body)) {
+            transport.traceListener("listener skipped progress")
+            return
+        }
         transport.recordCapture()
         val hash = 31 * title.hashCode() + body.hashCode()
         if (seen[sbn.key] == hash) return
